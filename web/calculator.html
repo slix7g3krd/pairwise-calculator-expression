@@ -1,0 +1,858 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>计算器 · 表达式与历史（六项修复）</title>
+<style>
+  :root {
+    --bg-1: #0f172a;
+    --bg-2: #1e293b;
+    --card: rgba(255, 255, 255, 0.06);
+    --card-border: rgba(255, 255, 255, 0.12);
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --op: #f59e0b;
+    --op-text: #1f2937;
+    --eq: #22c55e;
+    --fn: #475569;
+    --danger: #f87171;
+    --danger-bg: rgba(248, 113, 113, 0.12);
+    --radius: 16px;
+    --shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    --mono: "SF Mono", "Cascadia Mono", "JetBrains Mono", Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    color: var(--text);
+    background:
+      radial-gradient(1100px 600px at 12% -10%, rgba(56, 189, 248, 0.18), transparent 60%),
+      radial-gradient(900px 500px at 110% 10%, rgba(34, 197, 94, 0.12), transparent 55%),
+      linear-gradient(160deg, var(--bg-1), var(--bg-2));
+    padding: 32px 16px 48px;
+  }
+  .page { max-width: 1040px; margin: 0 auto; }
+  .app-header { text-align: center; margin-bottom: 24px; }
+  .app-header h1 {
+    margin: 0 0 8px; font-size: 30px; letter-spacing: 2px;
+    background: linear-gradient(90deg, #7dd3fc, #86efac);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .subtitle { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.8; }
+  .layout {
+    display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr);
+    gap: 22px; align-items: start; justify-content: center;
+  }
+  @media (max-width: 860px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+  .calc-card, .history-card {
+    background: var(--card); border: 1px solid var(--card-border);
+    border-radius: var(--radius); box-shadow: var(--shadow);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    padding: 18px;
+  }
+  .screen {
+    background: rgba(2, 6, 23, 0.65); border: 1px solid rgba(148, 163, 184, 0.18);
+    border-radius: 12px; padding: 14px 16px 12px; margin-bottom: 12px;
+    min-height: 118px; display: flex; flex-direction: column; justify-content: flex-end;
+    overflow: hidden;
+  }
+  .expr-line { display: flex; align-items: center; gap: 6px; min-height: 26px; }
+  .expr-input {
+    flex: 1; min-width: 0; background: transparent; border: none; outline: none;
+    color: var(--muted); font-family: var(--mono); font-size: 17px; text-align: right;
+    padding: 2px 0; letter-spacing: 0.5px;
+  }
+  .expr-input::placeholder { color: #475569; }
+  .eq-suffix { color: var(--accent); font-family: var(--mono); font-size: 18px; }
+  .display {
+    font-family: var(--mono); font-size: 44px; font-weight: 600; text-align: right;
+    line-height: 1.15; word-break: break-all; overflow-wrap: anywhere;
+    color: #f8fafc; transition: color .15s ease;
+    min-height: 52px; display: flex; align-items: flex-end; justify-content: flex-end;
+  }
+  .display.error { color: var(--danger); font-size: 26px; font-weight: 700; }
+  .error-bar {
+    margin-top: 8px; padding: 8px 12px; border-radius: 8px;
+    background: var(--danger-bg); border: 1px solid rgba(248, 113, 113, 0.35);
+    color: #fecaca; font-size: 13px; line-height: 1.5;
+  }
+  .toast {
+    margin: 0 0 10px; padding: 9px 14px; border-radius: 10px;
+    background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.4);
+    color: #fde68a; font-size: 13.5px; text-align: center;
+    animation: toast-in .18s ease;
+  }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .chip {
+    appearance: none; border: 1px solid rgba(125, 211, 252, 0.35);
+    background: rgba(56, 189, 248, 0.1); color: #bae6fd;
+    border-radius: 999px; padding: 5px 12px; font-size: 12.5px; font-family: var(--mono);
+    cursor: pointer; transition: transform .08s ease, background .15s ease;
+  }
+  .chip:hover { background: rgba(56, 189, 248, 0.22); }
+  .chip:active { transform: scale(0.96); }
+
+  .keypad { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .key {
+    appearance: none; border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 14px; min-height: 62px; font-size: 22px; font-weight: 600;
+    color: var(--text); background: rgba(51, 65, 85, 0.75); cursor: pointer;
+    transition: transform .07s ease, filter .12s ease, background .12s ease;
+    font-family: var(--mono); user-select: none;
+  }
+  .key:hover { filter: brightness(1.15); }
+  .key:active { transform: scale(0.95); }
+  .key.fn { background: var(--fn); font-size: 19px; }
+  .key.op { background: linear-gradient(180deg, #fbbf24, var(--op)); color: var(--op-text); }
+  .key.eq { background: linear-gradient(180deg, #4ade80, var(--eq)); color: #052e16; grid-row: span 2; }
+  .key.zero { grid-column: span 2; }
+
+  .history-card { display: flex; flex-direction: column; max-height: 720px; }
+  .history-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .history-head h2 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 8px; }
+  .count {
+    background: rgba(56, 189, 248, 0.18); color: #7dd3fc; border-radius: 999px;
+    font-size: 12px; padding: 2px 10px; font-family: var(--mono);
+  }
+  .ghost-btn {
+    appearance: none; background: transparent; color: var(--muted);
+    border: 1px solid var(--card-border); border-radius: 8px; padding: 6px 12px;
+    font-size: 13px; cursor: pointer;
+  }
+  .ghost-btn:hover { color: var(--danger); border-color: rgba(248, 113, 113, 0.5); }
+  .history-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .history-empty { color: #64748b; font-size: 14px; text-align: center; padding: 36px 12px; line-height: 1.9; }
+  .history-item {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+    width: 100%; text-align: left; cursor: pointer;
+    background: rgba(15, 23, 42, 0.55); border: 1px solid rgba(148, 163, 184, 0.14);
+    border-radius: 12px; padding: 11px 14px; color: var(--text);
+    transition: border-color .15s ease, background .15s ease, transform .08s ease;
+    font-family: var(--mono);
+  }
+  .history-item:hover { border-color: rgba(56, 189, 248, 0.55); background: rgba(56, 189, 248, 0.08); }
+  .history-item:active { transform: scale(0.99); }
+  .h-expr { font-size: 15px; word-break: break-all; color: #cbd5e1; }
+  .h-result { font-size: 17px; font-weight: 700; color: #7dd3fc; white-space: nowrap; }
+  .h-meta { display: block; font-size: 11px; color: #64748b; margin-top: 3px; font-family: inherit; }
+  .history-hint { color: #64748b; font-size: 12.5px; line-height: 1.7; margin: 14px 0 0; }
+  .footer { text-align: center; color: #64748b; font-size: 12.5px; margin-top: 26px; line-height: 1.9; }
+  kbd { background: rgba(148,163,184,.15); border: 1px solid rgba(148,163,184,.3); border-radius: 5px; padding: 1px 6px; font-family: var(--mono); font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="app-header">
+    <h1>计算器 · 表达式与历史</h1>
+    <p class="subtitle">
+      求值按优先级 ｜ 等号按一次性 ｜ 输入按字符合法 ｜ 历史按表达式去重 ｜ 异常按提示阻断 ｜ 精度按显示约束
+    </p>
+  </header>
+
+  <main class="layout">
+    <section class="calc-card" aria-label="计算器">
+      <div class="screen" id="screen">
+        <div class="expr-line">
+          <input id="exprInput" class="expr-input" type="text" autocomplete="off"
+                 spellcheck="false" aria-label="表达式输入，可直接键盘输入"
+                 placeholder="输入表达式，例如 1+2×3">
+          <span class="eq-suffix" id="eqSuffix" aria-hidden="true"></span>
+        </div>
+        <div class="display" id="display" role="status" aria-live="polite">0</div>
+        <div class="error-bar" id="errorBar" role="alert" hidden></div>
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+      <div class="chips" aria-label="验证用例">
+        <button class="chip" type="button" data-demo="1+2×3">1+2×3 → 7</button>
+        <button class="chip" type="button" data-demo="2+3">2+3 连按 =</button>
+        <button class="chip" type="button" data-demo="1..5">1..5 非法</button>
+        <button class="chip" type="button" data-demo="8÷0">8÷0 阻断</button>
+        <button class="chip" type="button" data-demo="0.1+0.2">0.1+0.2</button>
+        <button class="chip" type="button" data-demo="1÷3">1÷3 精度</button>
+      </div>
+
+      <div class="keypad" id="keypad">
+        <button class="key fn" type="button" data-action="clear" aria-label="清除">C</button>
+        <button class="key fn" type="button" data-action="backspace" aria-label="退格">⌫</button>
+        <button class="key op" type="button" data-action="operator" data-op="÷" aria-label="除以">÷</button>
+        <button class="key op" type="button" data-action="operator" data-op="×" aria-label="乘以">×</button>
+
+        <button class="key" type="button" data-action="digit" data-char="7">7</button>
+        <button class="key" type="button" data-action="digit" data-char="8">8</button>
+        <button class="key" type="button" data-action="digit" data-char="9">9</button>
+        <button class="key op" type="button" data-action="operator" data-op="−" aria-label="减">−</button>
+
+        <button class="key" type="button" data-action="digit" data-char="4">4</button>
+        <button class="key" type="button" data-action="digit" data-char="5">5</button>
+        <button class="key" type="button" data-action="digit" data-char="6">6</button>
+        <button class="key op" type="button" data-action="operator" data-op="+" aria-label="加">+</button>
+
+        <button class="key" type="button" data-action="digit" data-char="1">1</button>
+        <button class="key" type="button" data-action="digit" data-char="2">2</button>
+        <button class="key" type="button" data-action="digit" data-char="3">3</button>
+        <button class="key eq" type="button" data-action="equals" aria-label="等于">=</button>
+
+        <button class="key zero" type="button" data-action="digit" data-char="0">0</button>
+        <button class="key" type="button" data-action="dot" aria-label="小数点">.</button>
+      </div>
+    </section>
+
+    <aside class="history-card" aria-label="历史记录">
+      <div class="history-head">
+        <h2>历史记录 <span class="count" id="historyCount">0</span></h2>
+        <button class="ghost-btn" id="clearHistory" type="button">清空历史</button>
+      </div>
+      <ul class="history-list" id="historyList"></ul>
+      <p class="history-hint">
+        点击任意历史项可回填表达式，继续编辑后按 <kbd>=</kbd> 重新求值；
+        同一规范化表达式只保留一条（再次保存会更新并置顶，不产生重复记录）。
+        支持物理键盘：数字、<kbd>+</kbd> <kbd>-</kbd> <kbd>*</kbd> <kbd>/</kbd>、
+        <kbd>.</kbd>、<kbd>Enter</kbd>、<kbd>Backspace</kbd>、<kbd>Esc</kbd>。
+      </p>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    核心为纯 JavaScript 递归下降解析（乘除层优先于加减层），状态机与
+    <code>web/calc.py</code> 的 <code>Calculator</code> 逐条对应；
+    核心对象暴露在 <code>window.CalcCore</code>，可在浏览器控制台自检。
+  </footer>
+</div>
+
+<script>
+(function (global) {
+  'use strict';
+
+  /* ===================== 常量与题面约束（与 web/calc.py 对齐） ===================== */
+  var PRECISION_SIG = 12;          // 最多 12 位有效数字
+  var DISPLAY_MAX_WIDTH = 18;      // 主屏宽度上限
+  var PROMPT_DIV_ZERO = '除数不能为零';
+  var PROMPT_ILLEGAL_CHAR = '仅支持数字、小数点和 + − × ÷ ( )';
+  var PROMPT_MULTI_DOT = '每个数字只能有一个小数点';
+  var PROMPT_ERROR_BLOCKED = '请先按 C 清除错误，再继续输入';
+  var STORAGE_KEY = 'pairwise-calculator-history-v1';
+
+  var UNICODE_TO_ASCII = {
+    '×': '*', '✕': '*', '✖': '*', '⋅': '*', '·': '*',
+    '÷': '/', '∕': '/',
+    '−': '-', '–': '-', '—': '-', '＋': '+'
+  };
+  var ASCII_TO_DISPLAY = { '*': '×', '/': '÷', '-': '−', '+': '+' };
+  var DISPLAY_OPS = ['+', '−', '×', '÷'];
+  var LEGAL_CHARS = {};
+  '0123456789.+-*/() \t'.split('').forEach(function (c) { LEGAL_CHARS[c] = true; });
+  Object.keys(UNICODE_TO_ASCII).forEach(function (c) { LEGAL_CHARS[c] = true; });
+
+  function CalcError(code, message, position) {
+    this.name = 'CalcError';
+    this.code = code;
+    this.message = message;
+    this.position = position || null;
+  }
+  CalcError.prototype = Object.create(Error.prototype);
+  CalcError.prototype.constructor = CalcError;
+
+  function normalizeKey(text) {
+    if (typeof text !== 'string') return '';
+    var out = '';
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+      out += Object.prototype.hasOwnProperty.call(UNICODE_TO_ASCII, c) ? UNICODE_TO_ASCII[c] : c;
+    }
+    return out.replace(/[ \t]/g, '');
+  }
+  function toDisplay(text) {
+    if (typeof text !== 'string') return '';
+    var out = '';
+    for (var i = 0; i < text.length; i++) {
+      var c = text[i];
+      out += Object.prototype.hasOwnProperty.call(ASCII_TO_DISPLAY, c) ? ASCII_TO_DISPLAY[c] : c;
+    }
+    return out;
+  }
+
+  /* ---------------- 修复 3：字符门禁（白名单 + 每数字段至多一个小数点） ---------------- */
+  function findIllegalChars(text) {
+    var illegal = [];
+    if (typeof text !== 'string') return [{ char: String(text), position: 0, code: 'BAD_TYPE' }];
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (/\s/.test(ch)) continue;
+      if (!LEGAL_CHARS[ch]) {
+        illegal.push({ char: ch, position: i, code: 'ILLEGAL_CHAR', message: '非法字符 ' + JSON.stringify(ch) + '：' + PROMPT_ILLEGAL_CHAR });
+      }
+    }
+    return illegal;
+  }
+  function findDoubleDots(text) {
+    var problems = [];
+    if (typeof text !== 'string') return problems;
+    var i = 0, n = text.length;
+    while (i < n) {
+      if (/[0-9.]/.test(text[i])) {
+        var start = i, dots = 0, j = i;
+        while (j < n && /[0-9.]/.test(text[j])) {
+          if (text[j] === '.') {
+            dots++;
+            if (dots === 2) problems.push({ code: 'MULTIPLE_DECIMAL_POINT', position: j, segment: text.slice(start, j + 1), message: PROMPT_MULTI_DOT });
+          }
+          j++;
+        }
+        i = j;
+      } else { i++; }
+    }
+    return problems;
+  }
+  function charGate(text) {
+    var illegal = findIllegalChars(text);
+    var doubleDots = findDoubleDots(text);
+    var problems = illegal.concat(doubleDots);
+    return {
+      accepted: problems.length === 0,
+      legal: problems.length === 0,
+      text: typeof text === 'string' ? text : String(text),
+      illegal_chars: illegal,
+      double_dot_problems: doubleDots,
+      problems: problems,
+      normalized_key: typeof text === 'string' ? normalizeKey(text) : '',
+      display_text: typeof text === 'string' ? toDisplay(text) : '',
+      prompt: problems.length ? problems[0].message : ''
+    };
+  }
+
+  /* ---------------- 修复 1：递归下降解析 + 优先级求值 ---------------- */
+  var OP_MAP = { '+': '+', '-': '-', '*': '*', '/': '/' };
+  Object.keys(UNICODE_TO_ASCII).forEach(function (k) { OP_MAP[k] = UNICODE_TO_ASCII[k]; });
+
+  function tokenize(text) {
+    if (typeof text !== 'string') throw new CalcError('BAD_EXPRESSION', '表达式必须是文本');
+    var tokens = [], i = 0, n = text.length;
+    while (i < n) {
+      var ch = text[i];
+      if (/\s/.test(ch)) { i++; continue; }
+      if (/[0-9.]/.test(ch)) {
+        var start = i, j = i, dots = 0, digits = 0;
+        while (j < n && /[0-9.]/.test(text[j])) {
+          if (text[j] === '.') {
+            dots++;
+            if (dots >= 2) {
+              throw new CalcError('MULTIPLE_DECIMAL_POINT',
+                '数字段 ' + JSON.stringify(text.slice(start, j + 1)) + ' 含有多个小数点', j);
+            }
+          } else { digits++; }
+          j++;
+        }
+        if (digits === 0) throw new CalcError('INVALID_NUMBER', '小数点后缺少数字', start);
+        tokens.push(['num', text.slice(start, j), start]);
+        i = j; continue;
+      }
+      if (Object.prototype.hasOwnProperty.call(OP_MAP, ch)) { tokens.push(['op', OP_MAP[ch], i]); i++; continue; }
+      if (ch === '(') { tokens.push(['lp', ch, i]); i++; continue; }
+      if (ch === ')') { tokens.push(['rp', ch, i]); i++; continue; }
+      throw new CalcError('ILLEGAL_CHAR', '非法字符 ' + JSON.stringify(ch) + '：' + PROMPT_ILLEGAL_CHAR, i);
+    }
+    return tokens;
+  }
+
+  function Parser(tokens) { this.tokens = tokens; this.idx = 0; }
+  Parser.prototype.peek = function () { return this.idx < this.tokens.length ? this.tokens[this.idx] : null; };
+  Parser.prototype.take = function () { var t = this.tokens[this.idx]; this.idx++; return t; };
+  Parser.prototype.parse = function () {
+    var node = this.parseExpression();
+    var leftover = this.peek();
+    if (leftover) throw new CalcError('UNEXPECTED_TOKEN', '表达式存在多余的符号 ' + JSON.stringify(leftover[1]), leftover[2]);
+    return node;
+  };
+  // 递归下降第一层 parseExpression：expr := parseTerm (('+'|'-') parseTerm)* —— 加减层，优先级最低
+  Parser.prototype.parseExpression = function () {
+    var node = this.parseTerm();
+    while (true) {
+      var t = this.peek();
+      if (t && t[0] === 'op' && (t[1] === '+' || t[1] === '-')) {
+        this.take();
+        node = ['bin', t[1], node, this.parseTerm()];
+      } else return node;
+    }
+  };
+  // 递归下降第二层 parseTerm：term := parseFactor (('*'|'/') parseFactor)* —— 乘除层，先于加减归约（优先级生效）
+  Parser.prototype.parseTerm = function () {
+    var node = this.parseFactor();
+    while (true) {
+      var t = this.peek();
+      if (t && t[0] === 'op' && (t[1] === '*' || t[1] === '/')) {
+        this.take();
+        node = ['bin', t[1], node, this.parseFactor()];
+      } else return node;
+    }
+  };
+  // 递归下降第三层 parseFactor：一元正负号；再下沉到 parseAtom
+  Parser.prototype.parseFactor = function () {
+    var t = this.peek();
+    if (t && t[0] === 'op' && (t[1] === '+' || t[1] === '-')) {
+      this.take();
+      return ['unary', t[1], this.parseFactor()];
+    }
+    return this.parseAtom();
+  };
+  Parser.prototype.parseAtom = function () {
+    var t = this.take();
+    if (!t) throw new CalcError('UNEXPECTED_END', '表达式不完整：末尾缺少数字或右括号');
+    var kind = t[0], value = t[1], pos = t[2];
+    if (kind === 'num') {
+      var num = Number(value);
+      if (!Number.isFinite(num)) throw new CalcError('INVALID_NUMBER', '无法识别的数字 ' + value, pos);
+      return ['num', num];
+    }
+    if (kind === 'lp') {
+      var node = this.parseExpression();
+      var close = this.take();
+      if (!close || close[0] !== 'rp') throw new CalcError('MISSING_PAREN', '括号不匹配：缺少右括号', pos);
+      return node;
+    }
+    if (kind === 'rp') throw new CalcError('UNEXPECTED_TOKEN', '出现多余的右括号', pos);
+    throw new CalcError('UNEXPECTED_TOKEN', '意外的符号 ' + JSON.stringify(value), pos);
+  };
+
+  function evalAst(node, trace) {
+    var kind = node[0];
+    if (kind === 'num') return node[1];
+    if (kind === 'unary') { var v = evalAst(node[2], trace); return node[1] === '-' ? -v : +v; }
+    var op = node[1], lv = evalAst(node[2], trace), rv = evalAst(node[3], trace);
+    var value;
+    if (op === '/') {
+      if (rv === 0) throw new CalcError('DIV_BY_ZERO', PROMPT_DIV_ZERO); // 修复 5：显式阻断，绝不产生 Infinity
+      value = lv / rv;
+    } else if (op === '*') value = lv * rv;
+    else if (op === '+') value = lv + rv;
+    else value = lv - rv;
+    if (!Number.isFinite(value)) throw new CalcError('RESULT_OUT_OF_RANGE', '结果超出显示范围，请简化表达式');
+    if (trace) trace.push({ op: op, left: formatDisplay(lv), right: formatDisplay(rv), value: formatDisplay(value), order: trace.length + 1 });
+    return value;
+  }
+
+  function evaluate(expr) {
+    var tokens = tokenize(expr);
+    if (!tokens.length) throw new CalcError('EMPTY_EXPRESSION', '请输入表达式');
+    var ast = new Parser(tokens).parse();
+    var trace = [];
+    var value = evalAst(ast, trace);
+    return { value: value, trace: trace, ast: ast };
+  }
+
+  /* ---------------- 修复 6：精度按显示约束（12 位有效数字 + 宽度自适应） ---------------- */
+  function formatDisplay(x, sig, width) {
+    sig = sig || PRECISION_SIG; width = width || DISPLAY_MAX_WIDTH;
+    if (typeof x !== 'number' || !Number.isFinite(x)) {
+      throw new CalcError('RESULT_OUT_OF_RANGE', '结果超出显示范围');
+    }
+    if (x === 0) return '0';
+    var rounded = Number(x.toPrecision(sig));           // 先按有效数字舍入，消除 0.30000000000000004 尾尘
+    var mag = Math.floor(Math.log10(Math.abs(rounded)));
+    var fracDigits = Math.max(0, sig - (mag + 1));
+    var fixed = rounded.toFixed(fracDigits);
+    if (fixed.indexOf('.') !== -1) fixed = fixed.replace(/0+$/, '').replace(/\.$/, '');
+    if (fixed === '-0') fixed = '0';
+    if (fixed.length <= width) return fixed;
+    for (var n = sig; n >= 1; n--) {                    // 放不下：减少有效数字并走科学计数法
+      var s = Number(x.toPrecision(n)).toString();
+      if (s.length <= width) return s;
+    }
+    return x.toExponential(6);
+  }
+  function evaluateDisplay(expr) {
+    var r = evaluate(expr);
+    return { expression: expr, key: normalizeKey(expr), display: formatDisplay(r.value),
+             trace: r.trace, number: r.value };
+  }
+
+  /* ---------------- 修复 4：历史存储（按规范化表达式去重 + MRU 置顶） ---------------- */
+  function HistoryStore(records) {
+    this.records = [];
+    this._nextId = 1;
+    (records || []).forEach(this._ingest, this);
+  }
+  HistoryStore.prototype._ingest = function (rec) {
+    if (!rec || typeof rec !== 'object') return;
+    var expr = rec.expr || rec.expression || rec.text;
+    if (typeof expr !== 'string' || !expr.trim()) return;
+    var item = {
+      id: Number(rec.id || this._nextId),
+      expr: expr,
+      key: rec.key || normalizeKey(expr),
+      result: rec.result != null ? String(rec.result) : (rec.display != null ? String(rec.display) : ''),
+      source: rec.source || 'loaded',
+      hit_count: Number(rec.hit_count || 1),
+      seq: Number(rec.seq || this.records.length + 1)
+    };
+    this._nextId = Math.max(this._nextId, item.id + 1);
+    this.records.push(item);
+  };
+  HistoryStore.prototype.add = function (expr, result, source) {
+    source = source || 'equal';
+    var key = normalizeKey(expr);
+    for (var i = 0; i < this.records.length; i++) {
+      var rec = this.records[i];
+      if (rec.key === key) {
+        rec.expr = expr; rec.result = result; rec.hit_count += 1; rec.source = source;
+        this.records.splice(i, 1); this.records.push(rec);  // 命中去重：更新并置顶（MRU 末尾）
+        var deduped = JSON.parse(JSON.stringify(rec)); deduped.action = 'deduplicated';
+        return deduped;
+      }
+    }
+    var fresh = { id: this._nextId++, expr: expr, key: key, result: result,
+                  source: source, hit_count: 1, seq: this.records.length + 1 };
+    this.records.push(fresh);
+    var added = JSON.parse(JSON.stringify(fresh)); added.action = 'added';
+    return added;
+  };
+  HistoryStore.prototype.find = function (ref) {
+    if (typeof ref === 'number') { for (var i = 0; i < this.records.length; i++) if (this.records[i].id === ref) return this.records[i]; }
+    if (typeof ref === 'string') {
+      var norm = normalizeKey(ref);
+      for (var j = 0; j < this.records.length; j++) {
+        var r = this.records[j];
+        if (r.key === norm || r.key === ref || r.expr === ref) return r;
+      }
+    }
+    return null;
+  };
+  HistoryStore.prototype.clear = function () { var n = this.records.length; this.records = []; return n; };
+
+  /* ---------------- 计算器状态机（与 web/calc.py Calculator 逐条对应） ---------------- */
+  function Calculator(history) {
+    this.expr = '';
+    this.screen = '0';
+    this.state = 'input';            // input | result | error
+    this.error = null;
+    this.lastValue = null;           // 已按显示约束舍入的结果（字符串形态供延续）
+    this.lastDisplay = '0';
+    this.history = new HistoryStore(history);
+    this.equalPressCount = 0;
+    this.backfilledKey = null;
+  }
+  Calculator.prototype._segment = function () {
+    var parts = this.expr.split(/[+\-×÷*/]/);
+    return parts[parts.length - 1];
+  };
+  Calculator.prototype._refreshScreen = function () {
+    if (this.state === 'result') this.screen = this.lastDisplay;
+    else if (this.state === 'error') this.screen = '错误：' + (this.error ? this.error.message : PROMPT_DIV_ZERO);
+    else { var seg = this._segment(); this.screen = seg ? seg : '0'; }
+  };
+  Calculator.prototype._resetSession = function () {
+    this.expr = ''; this.screen = '0'; this.state = 'input'; this.error = null;
+    this.lastValue = null; this.lastDisplay = '0'; this.backfilledKey = null;
+  };
+  Calculator.prototype.inputDigit = function (ch) {
+    ch = String(ch);
+    if (!/^[0-9]$/.test(ch)) return { accepted: false, code: 'ILLEGAL_CHAR', message: '数字键只能是 0-9，收到 ' + ch };
+    if (this.state === 'error') this._resetSession();
+    if (this.state === 'result') { this.expr = ch; this.state = 'input'; this.backfilledKey = null; }
+    else this.expr += ch;
+    this._refreshScreen();
+    return { accepted: true, action: 'digit', char: ch, expr: this.expr, screen: this.screen, state: this.state };
+  };
+  Calculator.prototype.inputDot = function () {
+    if (this.state === 'error') this._resetSession();
+    if (this.state === 'result') {
+      this.expr = '0.'; this.state = 'input'; this.backfilledKey = null; this.screen = '0.';
+      return { accepted: true, action: 'dot', expr: this.expr, screen: this.screen };
+    }
+    var seg = this._segment();
+    if (seg.indexOf('.') !== -1) return { accepted: false, code: 'MULTIPLE_DECIMAL_POINT', message: PROMPT_MULTI_DOT, expr: this.expr, screen: this.screen };
+    if (seg === '') this.expr += '0.'; else this.expr += '.';
+    this._refreshScreen();
+    return { accepted: true, action: 'dot', expr: this.expr, screen: this.screen };
+  };
+  Calculator.prototype.inputOperator = function (op) {
+    op = String(op);
+    if (Object.prototype.hasOwnProperty.call(UNICODE_TO_ASCII, op)) op = UNICODE_TO_ASCII[op];
+    if (Object.prototype.hasOwnProperty.call(ASCII_TO_DISPLAY, op)) op = ASCII_TO_DISPLAY[op];
+    if (DISPLAY_OPS.indexOf(op) === -1) return { accepted: false, code: 'ILLEGAL_OPERATOR', message: '不支持的运算符 ' + op, expr: this.expr };
+    if (this.state === 'error') return { accepted: false, code: 'ERROR_STATE', message: PROMPT_ERROR_BLOCKED, screen: this.screen, state: this.state };
+    if (this.state === 'result') {
+      var seed = this.lastValue != null ? this.lastValue : this.lastDisplay;
+      this.expr = seed + op;                 // 用屏幕上的舍入结果继续
+      this.state = 'input'; this.backfilledKey = null; this.screen = this.lastDisplay;
+      return { accepted: true, action: 'operator', op: op, expr: this.expr, screen: this.screen, continue_from_result: true };
+    }
+    if (this.expr && DISPLAY_OPS.indexOf(this.expr.charAt(this.expr.length - 1)) !== -1) {
+      this.expr = this.expr.slice(0, -1) + op;   // 末尾运算符纠偏替换
+    } else if (this.expr === '') {
+      if (op === '×' || op === '÷') return { accepted: false, code: 'EMPTY_EXPRESSION', message: '表达式应以数字或正负号开头', expr: this.expr };
+      this.expr = op;
+    } else { this.expr += op; }
+    this._refreshScreen();
+    return { accepted: true, action: 'operator', op: op, expr: this.expr, screen: this.screen };
+  };
+  Calculator.prototype.inputText = function (text) {
+    var gate = charGate(text);
+    if (!gate.accepted) return { accepted: false, action: 'text', gate: gate, message: gate.prompt, expr: this.expr, screen: this.screen };
+    var candidate = toDisplay(String(text).trim());
+    if (this.state === 'error') this._resetSession();
+    this.expr = candidate; this.state = 'input'; this.error = null; this.backfilledKey = null;
+    this._refreshScreen();
+    return { accepted: true, action: 'text', expr: this.expr, screen: this.screen, state: this.state, gate: gate };
+  };
+  Calculator.prototype.pressEqual = function () {
+    if (this.state === 'error') {
+      return { status: 'blocked', blocked: true, reason: 'error_state',
+               code: this.error ? this.error.code : 'ERROR_STATE',
+               message: this.error ? this.error.message : PROMPT_DIV_ZERO,
+               prompt: this.error ? this.error.message : PROMPT_DIV_ZERO,
+               screen: this.screen, history_added: false, equal_press_count: this.equalPressCount };
+    }
+    if (this.state === 'result') {
+      // 修复 2：等号一次性 —— 重复 = 幂等，绝不重放 lastOp/lastOperand
+      this.equalPressCount++;
+      return { status: 'idempotent', repeat_applied: false, one_shot: true,
+               display: this.screen, screen: this.screen, expr: this.expr,
+               history_added: false, equal_press_count: this.equalPressCount,
+               message: '等号一次性：重复按等号不会重复上一步运算' };
+    }
+    if (!this.expr.trim()) return { status: 'empty', display: '0', screen: '0', history_added: false, equal_press_count: this.equalPressCount };
+    var r;
+    try { r = evaluateDisplay(this.expr); }
+    catch (exc) {
+      this.state = 'error';
+      this.error = { code: exc.code || 'EVAL_FAILED', message: exc.message, position: exc.position || null };
+      this.screen = '错误：' + this.error.message;
+      return { status: 'error', blocked: true, code: this.error.code, message: this.error.message,
+               prompt: this.error.message, screen: this.screen, expr: this.expr,
+               position: this.error.position, history_added: false, equal_press_count: this.equalPressCount };
+    }
+    this.lastValue = r.display;             // 延续计算使用显示约束后的结果
+    this.lastDisplay = r.display;
+    this.screen = r.display;
+    this.state = 'result';
+    this.equalPressCount++;
+    var record = this.history.add(this.expr, r.display, 'equal');
+    return { status: 'evaluated', blocked: false, display: r.display, result: r.display,
+             screen: r.display, expr: this.expr, key: normalizeKey(this.expr), trace: r.trace,
+             history: record, history_action: record.action, history_size: this.history.records.length,
+             equal_press_count: this.equalPressCount };
+  };
+  Calculator.prototype.pressClear = function () {
+    this._resetSession();
+    return { status: 'cleared', expr: this.expr, screen: this.screen, state: this.state, history_size: this.history.records.length };
+  };
+  Calculator.prototype.pressBackspace = function () {
+    if (this.state === 'error') { this._resetSession(); return { status: 'reset_from_error', expr: '', screen: '0', state: this.state }; }
+    if (this.state === 'result') this.state = 'input';
+    if (this.expr) this.expr = this.expr.slice(0, -1);
+    this._refreshScreen();
+    return { status: 'backspace', expr: this.expr, screen: this.screen, state: this.state };
+  };
+  Calculator.prototype.pickHistory = function (ref) {
+    var rec = this.history.find(ref);
+    if (!rec) return { status: 'not_found', ref: ref, expr: this.expr, screen: this.screen };
+    this.expr = rec.expr; this.screen = rec.result; this.lastDisplay = rec.result;
+    this.state = 'input'; this.error = null; this.backfilledKey = rec.key;
+    return { status: 'picked', record: JSON.parse(JSON.stringify(rec)), expr: this.expr, screen: this.screen, backfilled_key: rec.key };
+  };
+  Calculator.prototype.snapshot = function () {
+    return { expr: this.expr, screen: this.screen, state: this.state, error: this.error ? JSON.parse(JSON.stringify(this.error)) : null,
+             equal_press_count: this.equalPressCount, backfilled_key: this.backfilledKey,
+             history_count: this.history.records.length,
+             history_keys: this.history.records.map(function (r) { return r.key; }),
+             history_newest_first: this.history.records.slice().reverse().map(function (r) { return r.key; }) };
+  };
+
+  var CalcCore = {
+    CalcError: CalcError, normalizeKey: normalizeKey, toDisplay: toDisplay,
+    charGate: charGate, tokenize: tokenize, evaluate: evaluateDisplay,
+    formatDisplay: formatDisplay, HistoryStore: HistoryStore, Calculator: Calculator,
+    PRECISION_SIG: PRECISION_SIG, DISPLAY_MAX_WIDTH: DISPLAY_MAX_WIDTH,
+    PROMPT_DIV_ZERO: PROMPT_DIV_ZERO
+  };
+  global.CalcCore = CalcCore;
+
+  /* ===================== DOM 接线（仅浏览器环境执行） ===================== */
+  if (global.document) {
+    var doc = global.document;
+    var exprInput = doc.getElementById('exprInput');
+    var displayEl = doc.getElementById('display');
+    var errorBar = doc.getElementById('errorBar');
+    var eqSuffix = doc.getElementById('eqSuffix');
+    var toastEl = doc.getElementById('toast');
+    var historyList = doc.getElementById('historyList');
+    var historyCount = doc.getElementById('historyCount');
+    var clearHistoryBtn = doc.getElementById('clearHistory');
+    var keypad = doc.getElementById('keypad');
+    var chips = doc.querySelector('.chips');
+    var toastTimer = null;
+
+    var stored = [];
+    try { stored = JSON.parse(global.localStorage.getItem(STORAGE_KEY) || '[]'); } catch (e) { stored = []; }
+    var calc = new Calculator(Array.isArray(stored) ? stored : []);
+    global.CalcApp = { calc: calc, core: CalcCore };
+
+    function showToast(msg) {
+      if (!msg) { toastEl.hidden = true; return; }
+      toastEl.textContent = msg;
+      toastEl.hidden = false;
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(function () { toastEl.hidden = true; }, 2400);
+    }
+    function saveHistory() {
+      try { global.localStorage.setItem(STORAGE_KEY, JSON.stringify(calc.history.records)); } catch (e) { /* 隐私模式等：仅内存 */ }
+    }
+    function renderHistory() {
+      historyCount.textContent = String(calc.history.records.length);
+      historyList.innerHTML = '';
+      if (!calc.history.records.length) {
+        var empty = doc.createElement('li');
+        empty.className = 'history-empty';
+        empty.textContent = '还没有历史记录。\n完成一次计算后，同一表达式会按去重规则保存在这里。';
+        historyList.appendChild(empty);
+        return;
+      }
+      var items = calc.history.records.slice().reverse(); // 最新在前
+      items.forEach(function (rec) {
+        var li = doc.createElement('li');
+        li.className = 'history-item';
+        li.setAttribute('role', 'button');
+        li.tabIndex = 0;
+        li.dataset.key = rec.key;
+        var left = doc.createElement('span');
+        var exprSpan = doc.createElement('span');
+        exprSpan.className = 'h-expr';
+        exprSpan.textContent = rec.expr;
+        var meta = doc.createElement('span');
+        meta.className = 'h-meta';
+        meta.textContent = '命中 ' + rec.hit_count + ' 次 · 点击回填继续编辑';
+        left.appendChild(exprSpan); left.appendChild(meta);
+        var right = doc.createElement('span');
+        right.className = 'h-result';
+        right.textContent = '= ' + rec.result;
+        li.appendChild(left); li.appendChild(right);
+        function activate() {
+          var out = calc.pickHistory(rec.key);
+          render(true);
+          if (out.status === 'picked') { exprInput.focus(); exprInput.setSelectionRange(exprInput.value.length, exprInput.value.length); }
+        }
+        li.addEventListener('click', activate);
+        li.addEventListener('keydown', function (ev) {
+          if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); activate(); }
+        });
+        historyList.appendChild(li);
+      });
+    }
+    function render(syncExpr) {
+      displayEl.textContent = calc.screen;
+      displayEl.classList.toggle('error', calc.state === 'error');
+      if (calc.state === 'error' && calc.error) {
+        errorBar.hidden = false;
+        errorBar.textContent = '⚠ ' + calc.error.message + '（代码 ' + calc.error.code + '）—— 已阻断本次计算，请按 C 清除';
+      } else { errorBar.hidden = true; errorBar.textContent = ''; }
+      eqSuffix.textContent = calc.state === 'result' ? '=' : '';
+      if (syncExpr !== false) exprInput.value = calc.expr;
+      renderHistory();
+    }
+    function afterAction(out) {
+      render(true);
+      saveHistory();
+      if (out && out.accepted === false && out.message) showToast(out.message);
+      if (out && out.status === 'error') showToast(out.message || PROMPT_DIV_ZERO);
+      if (out && out.status === 'blocked') showToast(out.prompt || PROMPT_DIV_ZERO);
+      exprInput.focus({ preventScroll: true });
+    }
+    function doEquals() {
+      var out = calc.pressEqual();
+      render(true); saveHistory();
+      if (out.status === 'error') showToast(out.message || PROMPT_DIV_ZERO);
+      else if (out.status === 'blocked') showToast(out.prompt || PROMPT_DIV_ZERO);
+      exprInput.focus({ preventScroll: true });
+    }
+
+    /* 按键区（事件委托） */
+    keypad.addEventListener('click', function (ev) {
+      var btn = ev.target.closest ? ev.target.closest('button[data-action]') : null;
+      if (!btn) return;
+      var action = btn.dataset.action;
+      if (action === 'digit') afterAction(calc.inputDigit(btn.dataset.char));
+      else if (action === 'dot') afterAction(calc.inputDot());
+      else if (action === 'operator') afterAction(calc.inputOperator(btn.dataset.op));
+      else if (action === 'equals') doEquals();
+      else if (action === 'clear') { calc.pressClear(); render(true); showToast(''); exprInput.focus({ preventScroll: true }); }
+      else if (action === 'backspace') afterAction(calc.pressBackspace());
+    });
+
+    /* 可编辑表达式输入框：input 事件走字符门禁，非法候选回滚到上一个合法状态 */
+    exprInput.addEventListener('input', function () {
+      var raw = exprInput.value;
+      var out = calc.inputText(raw);
+      if (!out.accepted) {
+        exprInput.value = calc.expr;   // 拒绝非法字符 / 第二个小数点：回滚
+        showToast(out.message || PROMPT_ILLEGAL_CHAR);
+      } else {
+        exprInput.value = calc.expr;   // 归一化运算符字形
+        render(false);                 // 只刷新主屏/历史，不回写输入框以免打断光标
+        saveHistory();
+      }
+    });
+
+    /* 物理键盘：焦点在输入框时放行可打印字符（由 input 门禁），其余映射到状态机 */
+    doc.addEventListener('keydown', function (ev) {
+      if (ev.target === exprInput) {
+        if (ev.key === 'Enter' || ev.key === '=') { ev.preventDefault(); doEquals(); }
+        else if (ev.key === 'Escape') { ev.preventDefault(); calc.pressClear(); render(true); }
+        return;
+      }
+      var k = ev.key;
+      if (/^[0-9]$/.test(k)) { ev.preventDefault(); afterAction(calc.inputDigit(k)); }
+      else if (k === '.') { ev.preventDefault(); afterAction(calc.inputDot()); }
+      else if (k === '+') { ev.preventDefault(); afterAction(calc.inputOperator('+')); }
+      else if (k === '-') { ev.preventDefault(); afterAction(calc.inputOperator('−')); }
+      else if (k === '*' || k === 'x' || k === 'X') { ev.preventDefault(); afterAction(calc.inputOperator('×')); }
+      else if (k === '/') { ev.preventDefault(); afterAction(calc.inputOperator('÷')); }
+      else if (k === 'Enter' || k === '=') { ev.preventDefault(); doEquals(); }
+      else if (k === 'Backspace') { ev.preventDefault(); afterAction(calc.pressBackspace()); }
+      else if (k === 'Escape') { ev.preventDefault(); calc.pressClear(); render(true); }
+      else if (k === '(' || k === ')') { ev.preventDefault(); afterAction(calc.inputText(calc.expr + k)); }
+      else if (k.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        ev.preventDefault();
+        showToast(PROMPT_ILLEGAL_CHAR + '（按键 ' + JSON.stringify(k) + ' 已拦截）');
+      }
+    });
+
+    /* 验证用例芯片：一键装载题面场景 */
+    chips.addEventListener('click', function (ev) {
+      var chip = ev.target.closest ? ev.target.closest('button[data-demo]') : null;
+      if (!chip) return;
+      var expr = chip.dataset.demo;
+      calc.pressClear();
+      var out = calc.inputText(expr);
+      render(true);
+      if (!out.accepted) { showToast(out.message); return; }
+      if (expr === '1..5') {
+        // 该芯片本身是非法用例：尝试再按 = 展示解析层拒绝（门禁已拦截输入）
+        showToast('「1..5」无法通过字符合法门禁，已被拦截，不会被改写成 1.5');
+        exprInput.focus();
+        return;
+      }
+      doEquals();
+    });
+
+    clearHistoryBtn.addEventListener('click', function () {
+      var n = calc.history.clear();
+      saveHistory(); renderHistory();
+      showToast(n ? '已清空 ' + n + ' 条历史' : '历史已是空的');
+    });
+
+    render(true);
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+</body>
+</html>
